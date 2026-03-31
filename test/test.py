@@ -6,35 +6,166 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
 
 
-@cocotb.test()
-async def test_project(dut):
-    dut._log.info("Start")
+SCK_BIT = 0
+MOSI_BIT = 1
+CS_BIT = 2
 
-    # Set the clock period to 10 us (100 KHz)
+MISO_BIT = 0
+READY_BIT = 1
+TESTING_BIT = 2
+INREADY_BIT = 3
+VALID_BIT = 4
+
+SPI_EDGE_WAIT_CYCLES = 3
+
+
+def pack_ui(sck=0, mosi=0, cs=1):
+    return (sck << SCK_BIT) | (mosi << MOSI_BIT) | (cs << CS_BIT)
+
+
+def get_uo_bit(dut, bit_index):
+    return (dut.uo_out.value.to_unsigned() >> bit_index) & 1
+
+# Code version of matrix multiplication to use as golden model.
+def matrix_multiply(a_matrix, b_matrix):
+    return [
+        [
+            sum(a_matrix[row][k] * b_matrix[k][col] for k in range(3))
+            for col in range(3)
+        ]
+        for row in range(3)
+    ]
+
+# Turns the matricies into data that is ready to be fed to SPI
+def flatten_input_words(a_matrix, b_matrix):
+    words = []
+
+    for row in a_matrix:
+        words.extend(row)
+
+    for col in range(3):
+        for row in range(3):
+            words.append(b_matrix[row][col])
+
+    return words
+
+# polls output bit until it becomes expected value or will raise an error.
+async def wait_for_output_bit(dut, bit_index, value=1, timeout_cycles=500):
+    for _ in range(timeout_cycles):
+        if get_uo_bit(dut, bit_index) == value:
+            return
+        await ClockCycles(dut.clk, 1)
+    raise AssertionError(f"Timed out waiting for uo_out[{bit_index}] to become {value}")
+
+# writes SPI signal state to ui_in.
+async def drive_spi_state(dut, spi_state):
+    dut.ui_in.value = pack_ui(**spi_state)
+
+# Drives SCK high then low based on wait cycles specified above.
+async def spi_pulse_sck(dut, spi_state):
+    spi_state["sck"] = 1
+    await drive_spi_state(dut, spi_state)
+    await ClockCycles(dut.clk, SPI_EDGE_WAIT_CYCLES)
+
+    spi_state["sck"] = 0
+    await drive_spi_state(dut, spi_state)
+    await ClockCycles(dut.clk, SPI_EDGE_WAIT_CYCLES)
+
+# Sends a 4bit nibble MSB first.
+async def spi_send_nibble(dut, spi_state, nibble):
+    for shift in range(3, -1, -1):
+        spi_state["mosi"] = (nibble >> shift) & 1
+        spi_state["sck"] = 0
+        await drive_spi_state(dut, spi_state)
+        await ClockCycles(dut.clk, SPI_EDGE_WAIT_CYCLES)
+        await spi_pulse_sck(dut, spi_state)
+
+# Sends the full frame.
+async def spi_send_frame(dut, words):
+    spi_state = {"sck": 0, "mosi": 0, "cs": 1}
+    await drive_spi_state(dut, spi_state)
+    await ClockCycles(dut.clk, SPI_EDGE_WAIT_CYCLES)
+
+    spi_state["cs"] = 0
+    await drive_spi_state(dut, spi_state)
+    await ClockCycles(dut.clk, SPI_EDGE_WAIT_CYCLES)
+
+    for word in words:
+        await spi_send_nibble(dut, spi_state, word)
+
+    spi_state["mosi"] = 0
+    spi_state["cs"] = 1
+    spi_state["sck"] = 0
+    await drive_spi_state(dut, spi_state)
+    await ClockCycles(dut.clk, SPI_EDGE_WAIT_CYCLES)
+
+    return spi_state
+
+#reads results back from MISO.
+async def spi_read_results(dut, spi_state):
+    await wait_for_output_bit(dut, TESTING_BIT, value=1, timeout_cycles=500)
+
+    # The first readout edge advances the top-level FSM from ST_WAIT to ST_READ.
+    # The second edge loads the first MISO bit.
+    await spi_pulse_sck(dut, spi_state)
+    await spi_pulse_sck(dut, spi_state)
+
+    bits = [get_uo_bit(dut, MISO_BIT)]
+    for _ in range(89):
+        await spi_pulse_sck(dut, spi_state)
+        bits.append(get_uo_bit(dut, MISO_BIT))
+
+    words = []
+    for word_index in range(9):
+        value = 0
+        for bit in bits[word_index * 10 : (word_index + 1) * 10]:
+            value = (value << 1) | bit
+        words.append(value)
+
+    await spi_pulse_sck(dut, spi_state)
+
+    return words
+
+
+@cocotb.test()
+async def test_project_matrix_multiply(dut):
     clock = Clock(dut.clk, 10, unit="us")
     cocotb.start_soon(clock.start())
 
-    # Reset
-    dut._log.info("Reset")
-    dut.ena.value = 1
-    dut.ui_in.value = 0
+    a_matrix = [
+        [1, 2, 3],
+        [4, 5, 6],
+        [7, 8, 9],
+    ]
+    b_matrix = [
+        [1, 2, 3],
+        [4, 5, 6],
+        [7, 8, 9],
+    ]
+    expected = matrix_multiply(a_matrix, b_matrix)
+    expected_words = [value for row in expected for value in row]
+
+s    dut.ena.value = 1
     dut.uio_in.value = 0
+    dut.ui_in.value = pack_ui(cs=1)
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 10)
     dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 10)
 
-    dut._log.info("Test project behavior")
+    await wait_for_output_bit(dut, INREADY_BIT, value=1, timeout_cycles=100)
 
-    # Set the input values you want to test
-    dut.ui_in.value = 20
-    dut.uio_in.value = 30
+    frame_words = flatten_input_words(a_matrix, b_matrix)
+    spi_state = await spi_send_frame(dut, frame_words)
 
-    # Wait for one clock cycle to see the output values
-    await ClockCycles(dut.clk, 1)
+    await wait_for_output_bit(dut, VALID_BIT, value=1, timeout_cycles=50)
+    await wait_for_output_bit(dut, INREADY_BIT, value=1, timeout_cycles=50)
 
-    # The following assersion is just an example of how to check the output values.
-    # Change it to match the actual expected output of your module:
-    assert dut.uo_out.value == 50
+    observed_words = await spi_read_results(dut, spi_state)
 
-    # Keep testing the module by changing the input values, waiting for
-    # one or more clock cycles, and asserting the expected output values.
+    assert observed_words == expected_words, (
+        f"Matrix multiply mismatch. Expected {expected_words}, got {observed_words}"
+    )
+
+    await ClockCycles(dut.clk, 5)
+    assert get_uo_bit(dut, READY_BIT) == 0, "READY flag should clear after result readout"

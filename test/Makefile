@@ -3,10 +3,9 @@
 
 # defaults
 SIM ?= icarus
-FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v
+PROJECT_SOURCES = tt_um_systolic_array.v delay_line.v systolic_array.v UsrSysblock.v
 
 ifneq ($(GATES),yes)
 
