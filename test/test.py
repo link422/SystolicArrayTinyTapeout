@@ -145,7 +145,7 @@ async def test_project_matrix_multiply(dut):
     expected = matrix_multiply(a_matrix, b_matrix)
     expected_words = [value for row in expected for value in row]
 
-s    dut.ena.value = 1
+    dut.ena.value = 1
     dut.uio_in.value = 0
     dut.ui_in.value = pack_ui(cs=1)
     dut.rst_n.value = 0
