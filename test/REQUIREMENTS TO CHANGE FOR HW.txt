@@ -1,0 +1,5 @@
+pytest==8.4.2
+cocotb==1.9.2
+
+
+Also see comments in Makefile line 42 and in test.py line 133

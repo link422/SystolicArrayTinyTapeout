@@ -189,21 +189,17 @@ module tt_um_systolic_array (
             wait_cnt  <= 1'b0;
             sa_out_ack_reg <= 1'b0;
         end else begin
+            //MOVED FRAME LOGIC WITHIN THE SCK RISE
+
             sa_out_ack_reg <= 1'b0;
             // Default deassert valids in clk domain
             in_west0_valid  <= 1'b0;  in_west1_valid  <= 1'b0;  in_west2_valid  <= 1'b0;
             in_north0_valid <= 1'b0;  in_north1_valid <= 1'b0;  in_north2_valid <= 1'b0;
+            if (sck_rise) begin
+                
 
-            // Start frame on CS falling edge (active low)
-            if (cs_sync_d && !cs_sync) begin
-                if (spi_transfer_active && !spi_frame_done) begin
-                    // Abort previous incomplete transfer
-                    spi_transfer_active <= 1'b0;
-                    spi_sync_valid <= 1'b0;
-                    spi_frame_done <= 1'b0;
-                    spi_rx_ready <= 1'b0;
-                end
-                if (spi_rx_ready && !spi_transfer_active) begin
+                // Start frame when CS is low instead of waiting on a single falling-edge pulse
+                if (!cs_sync && !spi_transfer_active && !spi_frame_done) begin
                     spi_transfer_active <= 1'b1;
                     spi_rx_ready <= 1'b0;
                     spi_sync_valid <= 1'b0;
@@ -212,11 +208,25 @@ module tt_um_systolic_array (
                     bit_count_in <= 2'd0;
                     word_count <= 5'd0;
                 end
-            end
 
-            if (sck_rise) begin
+                // Abort incomplete transfer
+                if (cs_sync && !spi_frame_done) begin
+                    spi_transfer_active <= 1'b0;
+                    spi_sync_valid <= 1'b0;
+                    spi_rx_ready <= 1'b1;
+                end
+
+                // Clear frame-done flag after CS returns high so the next frame can start cleanly
+                if (cs_sync && spi_frame_done) begin
+                    spi_frame_done <= 1'b0;
+                    // Commented out line below as it would only stay high a single cycle and their is no issue with it staying high until next frame is sent anyways
+                    // spi_sync_valid <= 1'b0;
+                end
+
+
+                
                 // SPI receive only while CS active and transfer is in progress
-                if (spi_transfer_active) begin
+                if (!cs_sync) begin
                     // Shift in starting with MSB of the word
                     data_shift_in <= { data_shift_in[2:0], mosi_sync };
                     bit_count_in <= bit_count_in + 1'b1;

@@ -130,6 +130,8 @@ async def spi_read_results(dut, spi_state):
 @cocotb.test()
 async def test_project_matrix_multiply(dut):
     clock = Clock(dut.clk, 10, unit="us")
+    # Comment above and uncomment below for hardware testing
+    #clock = Clock(dut.clk, 10, units="us")
     cocotb.start_soon(clock.start())
 
     a_matrix = [
